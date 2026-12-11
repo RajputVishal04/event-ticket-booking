@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -27,3 +28,27 @@ class LoginRequest(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+
+
+class EventBase(BaseModel):
+    event_code: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    venue: str = Field(min_length=1)
+    category: str = Field(min_length=1)
+    date_time: datetime
+    ticket_price: float = Field(ge=0)
+    seats_available: int = Field(ge=0)
+
+
+class EventCreate(EventBase):
+    pass
+
+
+class EventUpdate(EventBase):
+    pass
+
+
+class EventResponse(EventBase):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
