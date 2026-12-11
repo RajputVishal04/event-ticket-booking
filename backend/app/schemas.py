@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 UserRole = Literal["user", "admin"]
 
@@ -52,3 +52,23 @@ class EventResponse(EventBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+
+
+class BookingCreate(BaseModel):
+    tickets: StrictInt = Field(gt=0)
+
+
+class AddSeatsRequest(BaseModel):
+    seats: StrictInt = Field(gt=0)
+
+
+class BookingResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    user_id: int
+    event_id: int
+    tickets: int
+    total_price: float
+    booked_at: datetime
+    status: str

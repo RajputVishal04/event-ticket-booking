@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Event, User
-from app.schemas import EventCreate, EventResponse, EventUpdate
+from app.schemas import AddSeatsRequest, EventCreate, EventResponse, EventUpdate
 from app.security import require_admin
 
 router = APIRouter(prefix="/api/events", tags=["events"])
@@ -18,11 +18,11 @@ def _to_naive_utc(dt: datetime) -> datetime:
     return dt
 
 
-def _now_naive_utc() -> datetime:
+def now_naive_utc() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _get_event_or_404(db: Session, event_id: int) -> Event:
+def get_event_or_404(db: Session, event_id: int) -> Event:
     event = db.query(Event).filter(Event.id == event_id).first()
     if event is None:
         raise HTTPException(
@@ -58,7 +58,7 @@ def create_event(
 def list_upcoming_events(db: Session = Depends(get_db)):
     return (
         db.query(Event)
-        .filter(Event.date_time >= _now_naive_utc())
+        .filter(Event.date_time >= now_naive_utc())
         .order_by(Event.date_time.asc())
         .all()
     )
@@ -101,7 +101,7 @@ def update_event(
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ):
-    event = _get_event_or_404(db, event_id)
+    event = get_event_or_404(db, event_id)
 
     if payload.event_code != event.event_code:
         duplicate = db.query(Event).filter(Event.event_code == payload.event_code).first()
@@ -127,6 +127,20 @@ def delete_event(
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ):
-    event = _get_event_or_404(db, event_id)
+    event = get_event_or_404(db, event_id)
     db.delete(event)
     db.commit()
+
+
+@router.post("/{event_id}/add-seats", response_model=EventResponse)
+def add_seats(
+    event_id: int,
+    payload: AddSeatsRequest,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    event = get_event_or_404(db, event_id)
+    event.seats_available += payload.seats
+    db.commit()
+    db.refresh(event)
+    return event
