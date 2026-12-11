@@ -5,7 +5,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Event, User
+from app.models import Booking, Event, User
 from app.schemas import AddSeatsRequest, EventCreate, EventResponse, EventUpdate
 from app.security import require_admin
 
@@ -128,6 +128,12 @@ def delete_event(
     _: User = Depends(require_admin),
 ):
     event = get_event_or_404(db, event_id)
+    has_bookings = db.query(Booking.id).filter(Booking.event_id == event_id).first()
+    if has_bookings is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot delete an event with existing bookings",
+        )
     db.delete(event)
     db.commit()
 
