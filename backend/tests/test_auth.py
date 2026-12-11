@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -6,6 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from app.database import Base, get_db
 from app.main import app
 from app.models import User
+from app.security import create_access_token
 
 
 @pytest.fixture
@@ -148,3 +151,57 @@ def test_login_invalid_credentials_returns_401(client_and_db):
         },
     )
     assert unknown_user.status_code == 401
+
+
+def test_protected_endpoint_rejects_missing_malformed_expired_and_orphaned_tokens(client_and_db):
+    client, _ = client_and_db
+
+    # Missing token
+    assert client.get("/api/bookings/me").status_code == 401
+
+    # Malformed token
+    assert (
+        client.get(
+            "/api/bookings/me",
+            headers={"Authorization": "Bearer not.a.valid.jwt"},
+        ).status_code
+        == 401
+    )
+
+    # Expired token
+    expired_token = create_access_token(
+        data={"sub": "1", "email": "ghost@example.com", "role": "user"},
+        expires_delta=timedelta(minutes=-5),
+    )
+    assert (
+        client.get(
+            "/api/bookings/me",
+            headers={"Authorization": f"Bearer {expired_token}"},
+        ).status_code
+        == 401
+    )
+
+    # Valid signature for non-existent user ID
+    orphan_token = create_access_token(
+        data={"sub": "999999", "email": "missing@example.com", "role": "user"}
+    )
+    assert (
+        client.get(
+            "/api/bookings/me",
+            headers={"Authorization": f"Bearer {orphan_token}"},
+        ).status_code
+        == 401
+    )
+
+
+def test_register_rejects_invalid_role(client_and_db):
+    client, _ = client_and_db
+    resp = client.post(
+        "/api/auth/register",
+        json={
+            "email": "super@example.com",
+            "password": "password123",
+            "role": "superadmin",
+        },
+    )
+    assert resp.status_code == 422

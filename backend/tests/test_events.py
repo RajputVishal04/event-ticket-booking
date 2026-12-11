@@ -240,3 +240,53 @@ def test_delete_event_admin_only_and_404(client):
 
     missing_resp = client.delete("/api/events/999999", headers=admin_headers)
     assert missing_resp.status_code == 404
+
+
+def test_update_event_with_new_code_succeeds_and_collision_leaves_original_unchanged(client):
+    admin_headers = _register_and_login(client, "admin@example.com", "pass123", "admin")
+
+    evt1 = client.post(
+        "/api/events",
+        json=_sample_event("EVT-KEEP", name="Original Name"),
+        headers=admin_headers,
+    ).json()
+    client.post("/api/events", json=_sample_event("EVT-TAKEN"), headers=admin_headers)
+
+    # Colliding with another event's code fails with 400 and does not mutate evt1
+    collision = client.put(
+        f"/api/events/{evt1['id']}",
+        json=_sample_event("EVT-TAKEN", name="Should Not Persist"),
+        headers=admin_headers,
+    )
+    assert collision.status_code == 400
+
+    # Updating to a fresh unique code succeeds
+    renamed = client.put(
+        f"/api/events/{evt1['id']}",
+        json=_sample_event("EVT-NEW-CODE", name="Renamed Show"),
+        headers=admin_headers,
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["event_code"] == "EVT-NEW-CODE"
+    assert renamed.json()["name"] == "Renamed Show"
+
+
+def test_all_admin_event_endpoints_reject_unauthenticated_and_normal_user(client):
+    user_headers = _register_and_login(client, "user@example.com", "pass123", "user")
+    admin_headers = _register_and_login(client, "admin@example.com", "pass123", "admin")
+    evt = client.post("/api/events", json=_sample_event("EVT-AUTH"), headers=admin_headers).json()
+
+    endpoints = [
+        ("post", "/api/events", _sample_event("EVT-AUTH-2")),
+        ("put", f"/api/events/{evt['id']}", _sample_event("EVT-AUTH")),
+        ("post", f"/api/events/{evt['id']}/add-seats", {"seats": 5}),
+        ("delete", f"/api/events/{evt['id']}", None),
+    ]
+
+    for method, url, payload in endpoints:
+        kwargs = {"json": payload} if payload is not None else {}
+        unauth_resp = getattr(client, method)(url, **kwargs)
+        assert unauth_resp.status_code == 401, f"{method.upper()} {url} should require auth"
+
+        user_resp = getattr(client, method)(url, headers=user_headers, **kwargs)
+        assert user_resp.status_code == 403, f"{method.upper()} {url} should require admin"

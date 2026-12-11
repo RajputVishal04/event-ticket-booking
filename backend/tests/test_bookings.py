@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event as sa_event
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base, get_db
@@ -306,3 +306,142 @@ def test_cancel_booking_owner_only_restores_seats_and_rejects_repeat_or_started(
     )
     started_cancel = client.post(f"/api/bookings/{booking2['id']}/cancel", headers=alice_headers)
     assert started_cancel.status_code == 400
+
+
+def test_booking_audit_strict_integers_utc_offsets_admin_cancel_and_price_snapshot(client):
+    admin_headers = _register_and_login(client, "admin@example.com", "pass123", "admin")
+    alice_headers = _register_and_login(client, "alice@example.com", "pass123", "user")
+
+    # Event created with +05:30 offset whose UTC instant is 1 hour in the past
+    past_ist = (
+        (datetime.now(timezone(timedelta(hours=5, minutes=30))) - timedelta(hours=1))
+        .replace(microsecond=0)
+        .isoformat()
+    )
+    past_tz_event = client.post(
+        "/api/events",
+        json={
+            "event_code": "EVT-TZ-PAST",
+            "name": "Past IST Event",
+            "venue": "Mumbai Hall",
+            "category": "Music",
+            "date_time": past_ist,
+            "ticket_price": 50.0,
+            "seats_available": 10,
+        },
+        headers=admin_headers,
+    ).json()
+
+    # Must be rejected even though wall-clock string is +05:30 ahead of UTC
+    tz_past_resp = client.post(
+        f"/api/events/{past_tz_event['id']}/book",
+        json={"tickets": 1},
+        headers=alice_headers,
+    )
+    assert tz_past_resp.status_code == 400
+
+    # Upcoming event with strict integer checks on book and add-seats
+    evt = _create_event(client, admin_headers, event_code="EVT-STRICT", ticket_price=40.0, seats_available=10)
+
+    for bad_ticket in [1.0, True, "2", 0, -1]:
+        bad_book = client.post(
+            f"/api/events/{evt['id']}/book",
+            json={"tickets": bad_ticket},
+            headers=alice_headers,
+        )
+        assert bad_book.status_code in (400, 422)
+
+    for bad_seat in [1.0, True, "5", 0, -5]:
+        bad_add = client.post(
+            f"/api/events/{evt['id']}/add-seats",
+            json={"seats": bad_seat},
+            headers=admin_headers,
+        )
+        assert bad_add.status_code in (400, 422)
+
+    # First booking at $40
+    first_booking = client.post(
+        f"/api/events/{evt['id']}/book",
+        json={"tickets": 2},
+        headers=alice_headers,
+    ).json()
+    assert first_booking["total_price"] == 80.0
+
+    # Even an admin who did NOT create the booking gets 403 when trying to cancel it
+    admin_cancel = client.post(
+        f"/api/bookings/{first_booking['id']}/cancel",
+        headers=admin_headers,
+    )
+    assert admin_cancel.status_code == 403
+
+    # Update ticket_price to $75; first booking stays $80, new booking uses $75
+    client.put(
+        f"/api/events/{evt['id']}",
+        json={
+            "event_code": evt["event_code"],
+            "name": evt["name"],
+            "venue": evt["venue"],
+            "category": evt["category"],
+            "date_time": evt["date_time"],
+            "ticket_price": 75.0,
+            "seats_available": 8,
+        },
+        headers=admin_headers,
+    )
+    second_booking = client.post(
+        f"/api/events/{evt['id']}/book",
+        json={"tickets": 2},
+        headers=alice_headers,
+    ).json()
+    assert second_booking["total_price"] == 150.0
+
+    my_bookings = client.get("/api/bookings/me", headers=alice_headers).json()
+    totals_by_id = {b["id"]: b["total_price"] for b in my_bookings}
+    assert totals_by_id[first_booking["id"]] == 80.0
+    assert totals_by_id[second_booking["id"]] == 150.0
+
+
+def test_delete_event_with_existing_bookings_handled_gracefully(tmp_path):
+    db_file = tmp_path / "test_fk_delete.db"
+    engine = create_engine(
+        f"sqlite:///{db_file}",
+        connect_args={"check_same_thread": False},
+    )
+
+    @sa_event.listens_for(engine, "connect")
+    def enable_sqlite_fks(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app, raise_server_exceptions=False) as fk_client:
+            admin_headers = _register_and_login(fk_client, "admin@example.com", "pass123", "admin")
+            user_headers = _register_and_login(fk_client, "alice@example.com", "pass123", "user")
+
+            evt = _create_event(fk_client, admin_headers, event_code="EVT-FK-DEL", seats_available=10)
+            book_resp = fk_client.post(
+                f"/api/events/{evt['id']}/book",
+                json={"tickets": 2},
+                headers=user_headers,
+            )
+            assert book_resp.status_code == 201
+
+            del_resp = fk_client.delete(f"/api/events/{evt['id']}", headers=admin_headers)
+            assert del_resp.status_code in (204, 400, 409)
+            assert del_resp.status_code != 500
+    finally:
+        app.dependency_overrides.clear()
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
