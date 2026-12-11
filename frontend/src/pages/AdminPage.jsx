@@ -4,31 +4,58 @@ import {
   AlertCircle,
   Calendar,
   CheckCircle2,
-  Loader2,
   Pencil,
   Plus,
   PlusCircle,
   Trash2,
 } from 'lucide-react'
 import { apiClient } from '../api/client'
+import ConfirmModal from '../components/ConfirmModal'
 import EventFormModal from '../components/EventFormModal'
 import { useAuth } from '../context/AuthContext'
+import { useToast } from '../context/ToastContext'
 import { formatEventDateTime } from '../utils/date'
+import { formatCurrency } from '../utils/format'
+
+function AdminLoadingSkeleton() {
+  return (
+    <div
+      aria-label="Loading events"
+      className="animate-pulse space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+    >
+      {Array.from({ length: 4 }).map((_, index) => (
+        <div
+          key={index}
+          className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-3 last:border-b-0 last:pb-0"
+        >
+          <div className="space-y-2">
+            <div className="h-4 w-24 rounded bg-slate-200" />
+            <div className="h-5 w-48 rounded bg-slate-200" />
+          </div>
+          <div className="flex gap-2">
+            <div className="h-8 w-16 rounded-md bg-slate-200" />
+            <div className="h-8 w-24 rounded-md bg-slate-200" />
+            <div className="h-8 w-16 rounded-md bg-slate-200" />
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
 
 function EventRowActions({
   event,
-  activeAction,
+  addingSeatsEventId,
   seatsInput,
   onSeatsInputChange,
   onOpenEdit,
   onStartAddSeats,
   onSubmitAddSeats,
   onStartDelete,
-  onConfirmDelete,
-  onCancelInline,
+  onCancelSeats,
   isMutating,
 }) {
-  if (activeAction?.eventId === event.id && activeAction.type === 'seats') {
+  if (addingSeatsEventId === event.id) {
     return (
       <form
         onSubmit={(e) => {
@@ -58,35 +85,12 @@ function EventRowActions({
         <button
           type="button"
           disabled={isMutating}
-          onClick={onCancelInline}
+          onClick={onCancelSeats}
           className="rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
         >
           Cancel
         </button>
       </form>
-    )
-  }
-
-  if (activeAction?.eventId === event.id && activeAction.type === 'delete') {
-    return (
-      <div className="flex flex-wrap items-center justify-end gap-1.5">
-        <button
-          type="button"
-          disabled={isMutating}
-          onClick={() => onConfirmDelete(event)}
-          className="rounded-md bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
-        >
-          {isMutating ? 'Deleting...' : 'Confirm Delete'}
-        </button>
-        <button
-          type="button"
-          disabled={isMutating}
-          onClick={onCancelInline}
-          className="rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
-        >
-          Cancel
-        </button>
-      </div>
     )
   }
 
@@ -122,13 +126,15 @@ function EventRowActions({
 
 export default function AdminPage() {
   const { isAdmin } = useAuth()
+  const { showToast } = useToast()
 
   const [events, setEvents] = useState([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
   const [modalEvent, setModalEvent] = useState(undefined) // undefined=closed, null=create, object=edit
-  const [activeAction, setActiveAction] = useState(null) // { eventId, type: 'seats' | 'delete' }
+  const [addingSeatsEventId, setAddingSeatsEventId] = useState(null)
+  const [eventToDelete, setEventToDelete] = useState(null)
   const [seatsInput, setSeatsInput] = useState('25')
   const [isMutating, setIsMutating] = useState(false)
 
@@ -171,11 +177,11 @@ export default function AdminPage() {
         (a, b) => new Date(a.date_time).getTime() - new Date(b.date_time).getTime(),
       )
     })
-    setSuccessMessage(
-      isEditing
-        ? `Updated "${savedEvent.name}" (${savedEvent.event_code}).`
-        : `Created event "${savedEvent.name}" (${savedEvent.event_code}).`,
-    )
+    const msg = isEditing
+      ? `Updated "${savedEvent.name}" (${savedEvent.event_code}).`
+      : `Created event "${savedEvent.name}" (${savedEvent.event_code}).`
+    setSuccessMessage(msg)
+    showToast({ type: 'success', message: msg })
   }
 
   const handleSubmitAddSeats = async (event) => {
@@ -193,31 +199,59 @@ export default function AdminPage() {
       setEvents((prev) =>
         prev.map((item) => (item.id === event.id ? updated : item)),
       )
-      setActiveAction(null)
-      setSuccessMessage(
-        `Added ${seats} seat${seats > 1 ? 's' : ''} to "${event.name}" (Total available: ${updated.seats_available}).`,
-      )
+      setAddingSeatsEventId(null)
+      const msg = `Added ${seats} seat${seats > 1 ? 's' : ''} to "${event.name}" (Total available: ${updated.seats_available}).`
+      setSuccessMessage(msg)
+      showToast({ type: 'success', message: msg })
     } catch (err) {
-      setError(err.message || 'Failed to add seats.')
+      const msg = err.message || 'Failed to add seats.'
+      setError(msg)
+      showToast({ type: 'error', message: msg })
     } finally {
       setIsMutating(false)
     }
   }
 
-  const handleConfirmDelete = async (event) => {
+  const handleConfirmDelete = async () => {
+    if (!eventToDelete) return
+
     setError('')
     setSuccessMessage('')
     setIsMutating(true)
     try {
-      await apiClient.delete(`/events/${event.id}`)
-      setEvents((prev) => prev.filter((item) => item.id !== event.id))
-      setActiveAction(null)
-      setSuccessMessage(`Deleted event "${event.name}" (${event.event_code}).`)
+      await apiClient.delete(`/events/${eventToDelete.id}`)
+      setEvents((prev) => prev.filter((item) => item.id !== eventToDelete.id))
+      const msg = `Deleted event "${eventToDelete.name}" (${eventToDelete.event_code}).`
+      setEventToDelete(null)
+      setSuccessMessage(msg)
+      showToast({ type: 'success', message: msg })
     } catch (err) {
-      setError(err.message || 'Failed to delete event.')
+      const msg = err.message || 'Failed to delete event.'
+      setEventToDelete(null)
+      setError(msg)
+      showToast({ type: 'error', message: msg })
     } finally {
       setIsMutating(false)
     }
+  }
+
+  const openEdit = (evt) => {
+    setError('')
+    setSuccessMessage('')
+    setModalEvent(evt)
+  }
+
+  const startAddSeats = (evt) => {
+    setError('')
+    setSuccessMessage('')
+    setSeatsInput('25')
+    setAddingSeatsEventId(evt.id)
+  }
+
+  const startDelete = (evt) => {
+    setError('')
+    setSuccessMessage('')
+    setEventToDelete(evt)
   }
 
   return (
@@ -267,10 +301,7 @@ export default function AdminPage() {
       )}
 
       {isLoading ? (
-        <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 text-slate-500">
-          <Loader2 className="h-8 w-8 animate-spin text-indigo-600" />
-          <p className="text-sm font-medium">Loading events...</p>
-        </div>
+        <AdminLoadingSkeleton />
       ) : events.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
           <Calendar className="mx-auto h-10 w-10 text-slate-300" />
@@ -318,7 +349,7 @@ export default function AdminPage() {
                         {formatEventDateTime(event.date_time)}
                       </td>
                       <td className="px-4 py-3.5 font-medium text-slate-900">
-                        ${event.ticket_price.toFixed(2)}
+                        {formatCurrency(event.ticket_price)}
                       </td>
                       <td className="px-4 py-3.5 font-semibold text-slate-900">
                         {event.seats_available}
@@ -326,28 +357,14 @@ export default function AdminPage() {
                       <td className="px-4 py-3.5 text-right">
                         <EventRowActions
                           event={event}
-                          activeAction={activeAction}
+                          addingSeatsEventId={addingSeatsEventId}
                           seatsInput={seatsInput}
                           onSeatsInputChange={setSeatsInput}
-                          onOpenEdit={(evt) => {
-                            setError('')
-                            setSuccessMessage('')
-                            setModalEvent(evt)
-                          }}
-                          onStartAddSeats={(evt) => {
-                            setError('')
-                            setSuccessMessage('')
-                            setSeatsInput('25')
-                            setActiveAction({ eventId: evt.id, type: 'seats' })
-                          }}
+                          onOpenEdit={openEdit}
+                          onStartAddSeats={startAddSeats}
                           onSubmitAddSeats={handleSubmitAddSeats}
-                          onStartDelete={(evt) => {
-                            setError('')
-                            setSuccessMessage('')
-                            setActiveAction({ eventId: evt.id, type: 'delete' })
-                          }}
-                          onConfirmDelete={handleConfirmDelete}
-                          onCancelInline={() => setActiveAction(null)}
+                          onStartDelete={startDelete}
+                          onCancelSeats={() => setAddingSeatsEventId(null)}
                           isMutating={isMutating}
                         />
                       </td>
@@ -374,7 +391,9 @@ export default function AdminPage() {
                   </span>
                 </div>
 
-                <h2 className="mt-2 text-base font-bold text-slate-900">{event.name}</h2>
+                <h2 className="mt-2 text-base font-bold text-slate-900">
+                  {event.name}
+                </h2>
                 <p className="mt-1 text-sm text-slate-600">{event.venue}</p>
                 <p className="mt-1 text-xs text-slate-500">
                   {formatEventDateTime(event.date_time)}
@@ -382,7 +401,7 @@ export default function AdminPage() {
 
                 <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3 text-sm">
                   <span className="font-semibold text-slate-900">
-                    ${event.ticket_price.toFixed(2)}
+                    {formatCurrency(event.ticket_price)}
                   </span>
                   <span className="text-slate-600">
                     {event.seats_available} seats available
@@ -392,28 +411,14 @@ export default function AdminPage() {
                 <div className="mt-3 flex justify-end border-t border-slate-100 pt-3">
                   <EventRowActions
                     event={event}
-                    activeAction={activeAction}
+                    addingSeatsEventId={addingSeatsEventId}
                     seatsInput={seatsInput}
                     onSeatsInputChange={setSeatsInput}
-                    onOpenEdit={(evt) => {
-                      setError('')
-                      setSuccessMessage('')
-                      setModalEvent(evt)
-                    }}
-                    onStartAddSeats={(evt) => {
-                      setError('')
-                      setSuccessMessage('')
-                      setSeatsInput('25')
-                      setActiveAction({ eventId: evt.id, type: 'seats' })
-                    }}
+                    onOpenEdit={openEdit}
+                    onStartAddSeats={startAddSeats}
                     onSubmitAddSeats={handleSubmitAddSeats}
-                    onStartDelete={(evt) => {
-                      setError('')
-                      setSuccessMessage('')
-                      setActiveAction({ eventId: evt.id, type: 'delete' })
-                    }}
-                    onConfirmDelete={handleConfirmDelete}
-                    onCancelInline={() => setActiveAction(null)}
+                    onStartDelete={startDelete}
+                    onCancelSeats={() => setAddingSeatsEventId(null)}
                     isMutating={isMutating}
                   />
                 </div>
@@ -428,6 +433,18 @@ export default function AdminPage() {
           event={modalEvent}
           onClose={() => setModalEvent(undefined)}
           onSaved={handleSaved}
+        />
+      )}
+
+      {eventToDelete && (
+        <ConfirmModal
+          title="Delete Event"
+          message={`Are you sure you want to delete "${eventToDelete.name}" (${eventToDelete.event_code})? This action cannot be undone.`}
+          confirmLabel="Delete Event"
+          cancelLabel="Keep Event"
+          isConfirming={isMutating}
+          onConfirm={handleConfirmDelete}
+          onCancel={() => setEventToDelete(null)}
         />
       )}
     </section>

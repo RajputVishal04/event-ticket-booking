@@ -2,9 +2,13 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AlertCircle, Loader2, Lock, Mail, Shield } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
+import { useToast } from '../context/ToastContext'
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export default function RegisterPage() {
   const { register } = useAuth()
+  const { showToast } = useToast()
   const navigate = useNavigate()
 
   const [email, setEmail] = useState('')
@@ -15,15 +19,27 @@ export default function RegisterPage() {
 
   const handleSubmit = async (event) => {
     event.preventDefault()
+    const trimmedEmail = email.trim()
+
+    if (!EMAIL_PATTERN.test(trimmedEmail)) {
+      setError('Please enter a valid email address.')
+      return
+    }
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters.')
+      return
+    }
+
     setError('')
     setIsSubmitting(true)
 
     try {
       const signedInUser = await register({
-        email: email.trim(),
+        email: trimmedEmail,
         password,
         role,
       })
+      showToast({ type: 'success', message: 'Account created and signed in.' })
       navigate(signedInUser.role === 'admin' ? '/admin' : '/', {
         replace: true,
       })
@@ -56,7 +72,7 @@ export default function RegisterPage() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
           <div>
             <label
               htmlFor="register-email"
@@ -69,8 +85,6 @@ export default function RegisterPage() {
               <input
                 id="register-email"
                 type="email"
-                required
-                minLength={3}
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -92,12 +106,10 @@ export default function RegisterPage() {
               <input
                 id="register-password"
                 type="password"
-                required
-                minLength={1}
                 autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Choose a strong password"
+                placeholder="Minimum 6 characters"
                 className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none"
               />
             </div>

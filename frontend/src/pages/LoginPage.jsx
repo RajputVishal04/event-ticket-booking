@@ -2,9 +2,13 @@ import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { AlertCircle, Loader2, Lock, Mail } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
+import { useToast } from '../context/ToastContext'
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export default function LoginPage() {
   const { login } = useAuth()
+  const { showToast } = useToast()
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -17,11 +21,23 @@ export default function LoginPage() {
 
   const handleSubmit = async (event) => {
     event.preventDefault()
+    const trimmedEmail = email.trim()
+
+    if (!EMAIL_PATTERN.test(trimmedEmail)) {
+      setError('Please enter a valid email address.')
+      return
+    }
+    if (!password) {
+      setError('Password is required.')
+      return
+    }
+
     setError('')
     setIsSubmitting(true)
 
     try {
-      await login({ email: email.trim(), password })
+      await login({ email: trimmedEmail, password })
+      showToast({ type: 'success', message: 'Signed in successfully.' })
       navigate(redirectTo, { replace: true })
     } catch (err) {
       setError(err.message || 'Failed to sign in. Please try again.')
@@ -52,7 +68,7 @@ export default function LoginPage() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
           <div>
             <label
               htmlFor="login-email"
@@ -65,7 +81,6 @@ export default function LoginPage() {
               <input
                 id="login-email"
                 type="email"
-                required
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -87,7 +102,6 @@ export default function LoginPage() {
               <input
                 id="login-password"
                 type="password"
-                required
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}

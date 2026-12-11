@@ -4,7 +4,6 @@ import {
   AlertCircle,
   Calendar,
   CheckCircle2,
-  Loader2,
   MapPin,
   RotateCcw,
   Search,
@@ -14,7 +13,9 @@ import {
 import { apiClient } from '../api/client'
 import BookingModal from '../components/BookingModal'
 import { useAuth } from '../context/AuthContext'
+import { useToast } from '../context/ToastContext'
 import { formatEventDateTime, parseUtcDate } from '../utils/date'
+import { formatCurrency } from '../utils/format'
 
 const INITIAL_FILTERS = {
   name: '',
@@ -47,8 +48,40 @@ async function queryEvents(appliedFilters) {
   return Array.isArray(data) ? data : []
 }
 
+function EventsLoadingSkeleton() {
+  return (
+    <div
+      aria-label="Loading events"
+      className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3"
+    >
+      {Array.from({ length: 6 }).map((_, index) => (
+        <div
+          key={index}
+          className="animate-pulse rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+        >
+          <div className="flex items-center justify-between">
+            <div className="h-5 w-20 rounded bg-slate-200" />
+            <div className="h-5 w-16 rounded-full bg-slate-200" />
+          </div>
+          <div className="mt-4 h-6 w-3/4 rounded bg-slate-200" />
+          <div className="mt-4 space-y-2.5">
+            <div className="h-4 w-2/3 rounded bg-slate-100" />
+            <div className="h-4 w-1/2 rounded bg-slate-100" />
+            <div className="h-4 w-2/5 rounded bg-slate-100" />
+          </div>
+          <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4">
+            <div className="h-7 w-16 rounded bg-slate-200" />
+            <div className="h-9 w-28 rounded-lg bg-slate-200" />
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export default function EventsPage() {
   const { isAuthenticated } = useAuth()
+  const { showToast } = useToast()
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -92,12 +125,32 @@ export default function EventsPage() {
   const handleSearchSubmit = (e) => {
     e.preventDefault()
     setBookingSuccess('')
+
+    if (
+      filters.minPrice !== '' &&
+      filters.maxPrice !== '' &&
+      Number(filters.minPrice) > Number(filters.maxPrice)
+    ) {
+      setError('Minimum price cannot exceed maximum price.')
+      return
+    }
+    if (
+      filters.startDate &&
+      filters.endDate &&
+      filters.startDate > filters.endDate
+    ) {
+      setError('Start date cannot be after end date.')
+      return
+    }
+
+    setError('')
     setIsLoading(true)
     setActiveFilters({ ...filters })
   }
 
   const handleReset = () => {
     setBookingSuccess('')
+    setError('')
     setIsLoading(true)
     setFilters(INITIAL_FILTERS)
     setActiveFilters(INITIAL_FILTERS)
@@ -114,9 +167,9 @@ export default function EventsPage() {
 
   const handleBooked = (booking, event) => {
     setSelectedEvent(null)
-    setBookingSuccess(
-      `Booked ${booking.tickets} ticket${booking.tickets > 1 ? 's' : ''} for "${event.name}" (Total: $${booking.total_price.toFixed(2)}).`,
-    )
+    const msg = `Booked ${booking.tickets} ticket${booking.tickets > 1 ? 's' : ''} for "${event.name}" (Total: ${formatCurrency(booking.total_price)}).`
+    setBookingSuccess(msg)
+    showToast({ type: 'success', message: msg })
     setIsLoading(true)
     setRefreshTick((t) => t + 1)
   }
@@ -135,6 +188,7 @@ export default function EventsPage() {
       {/* Search & Filter Bar */}
       <form
         onSubmit={handleSearchSubmit}
+        noValidate
         className="mb-8 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5"
       >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -309,10 +363,7 @@ export default function EventsPage() {
       )}
 
       {isLoading ? (
-        <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 text-slate-500">
-          <Loader2 className="h-8 w-8 animate-spin text-indigo-600" />
-          <p className="text-sm font-medium">Loading events...</p>
-        </div>
+        <EventsLoadingSkeleton />
       ) : events.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
           <Calendar className="mx-auto h-10 w-10 text-slate-300" />
@@ -382,7 +433,7 @@ export default function EventsPage() {
                   <div>
                     <p className="text-xs text-slate-500">Ticket Price</p>
                     <p className="text-xl font-bold text-slate-900">
-                      ${event.ticket_price.toFixed(2)}
+                      {formatCurrency(event.ticket_price)}
                     </p>
                   </div>
 

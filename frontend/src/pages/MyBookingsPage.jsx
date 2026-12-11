@@ -5,22 +5,49 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
-  Loader2,
   MapPin,
   Ticket,
   XCircle,
 } from 'lucide-react'
 import { apiClient } from '../api/client'
+import ConfirmModal from '../components/ConfirmModal'
+import { useToast } from '../context/ToastContext'
 import { formatEventDateTime, parseUtcDate } from '../utils/date'
+import { formatCurrency } from '../utils/format'
+
+function BookingsLoadingSkeleton() {
+  return (
+    <div aria-label="Loading bookings" className="space-y-4">
+      {Array.from({ length: 3 }).map((_, index) => (
+        <div
+          key={index}
+          className="animate-pulse rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+        >
+          <div className="flex items-center gap-2">
+            <div className="h-5 w-20 rounded bg-slate-200" />
+            <div className="h-5 w-20 rounded-full bg-slate-200" />
+          </div>
+          <div className="mt-3 h-6 w-1/2 rounded bg-slate-200" />
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="h-4 w-2/3 rounded bg-slate-100" />
+            <div className="h-4 w-2/3 rounded bg-slate-100" />
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
 
 export default function MyBookingsPage() {
+  const { showToast } = useToast()
+
   const [bookings, setBookings] = useState([])
   const [eventsById, setEventsById] = useState({})
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
-  const [confirmingId, setConfirmingId] = useState(null)
-  const [cancellingId, setCancellingId] = useState(null)
+  const [bookingToCancel, setBookingToCancel] = useState(null)
+  const [isCancelling, setIsCancelling] = useState(false)
   const [nowMs, setNowMs] = useState(() => Date.now())
 
   useEffect(() => {
@@ -53,30 +80,44 @@ export default function MyBookingsPage() {
     }
   }, [])
 
-  const handleConfirmCancel = async (booking) => {
+  const handleConfirmCancel = async () => {
+    if (!bookingToCancel) return
+
     setError('')
     setSuccessMessage('')
-    setCancellingId(booking.id)
+    setIsCancelling(true)
 
     try {
-      const updated = await apiClient.post(`/bookings/${booking.id}/cancel`)
+      const updated = await apiClient.post(`/bookings/${bookingToCancel.id}/cancel`)
       setBookings((prev) =>
-        prev.map((item) => (item.id === booking.id ? { ...item, ...updated } : item)),
+        prev.map((item) =>
+          item.id === bookingToCancel.id ? { ...item, ...updated } : item,
+        ),
       )
-      setConfirmingId(null)
       const evtName =
-        booking.event?.name || eventsById[booking.event_id]?.name || `Booking #${booking.id}`
-      setSuccessMessage(
-        `Cancelled ${booking.tickets} ticket${booking.tickets > 1 ? 's' : ''} for "${evtName}".`,
-      )
+        bookingToCancel.event?.name ||
+        eventsById[bookingToCancel.event_id]?.name ||
+        `Booking #${bookingToCancel.id}`
+      const msg = `Cancelled ${bookingToCancel.tickets} ticket${bookingToCancel.tickets > 1 ? 's' : ''} for "${evtName}".`
+      setSuccessMessage(msg)
+      showToast({ type: 'success', message: msg })
+      setBookingToCancel(null)
       setNowMs(Date.now())
     } catch (err) {
-      setError(err.message || 'Failed to cancel booking.')
-      setConfirmingId(null)
+      const msg = err.message || 'Failed to cancel booking.'
+      setError(msg)
+      showToast({ type: 'error', message: msg })
+      setBookingToCancel(null)
     } finally {
-      setCancellingId(null)
+      setIsCancelling(false)
     }
   }
+
+  const cancelTargetEventName = bookingToCancel
+    ? bookingToCancel.event?.name ||
+      eventsById[bookingToCancel.event_id]?.name ||
+      `Event #${bookingToCancel.event_id}`
+    : ''
 
   return (
     <section className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
@@ -119,10 +160,7 @@ export default function MyBookingsPage() {
       )}
 
       {isLoading ? (
-        <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 text-slate-500">
-          <Loader2 className="h-8 w-8 animate-spin text-indigo-600" />
-          <p className="text-sm font-medium">Loading your bookings...</p>
-        </div>
+        <BookingsLoadingSkeleton />
       ) : bookings.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
           <Ticket className="mx-auto h-10 w-10 text-slate-300" />
@@ -147,8 +185,6 @@ export default function MyBookingsPage() {
             const isConfirmed = booking.status === 'confirmed'
             const hasStarted = eventDate ? eventDate.getTime() <= nowMs : true
             const canCancel = isConfirmed && !hasStarted
-            const isConfirming = confirmingId === booking.id
-            const isCancelling = cancellingId === booking.id
 
             return (
               <article
@@ -181,18 +217,24 @@ export default function MyBookingsPage() {
                     <div className="mt-2.5 grid grid-cols-1 gap-2 text-sm text-slate-600 sm:grid-cols-2">
                       <div className="flex items-center gap-2">
                         <MapPin className="h-4 w-4 shrink-0 text-slate-400" />
-                        <span className="truncate">{event?.venue || 'Venue unavailable'}</span>
+                        <span className="truncate">
+                          {event?.venue || 'Venue unavailable'}
+                        </span>
                       </div>
                       <div className="flex items-center gap-2">
                         <Calendar className="h-4 w-4 shrink-0 text-slate-400" />
                         <span>
-                          Event: {event?.date_time ? formatEventDateTime(event.date_time) : 'Unavailable'}
+                          Event:{' '}
+                          {event?.date_time
+                            ? formatEventDateTime(event.date_time)
+                            : 'Unavailable'}
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
                         <Ticket className="h-4 w-4 shrink-0 text-slate-400" />
                         <span>
-                          {booking.tickets} ticket{booking.tickets > 1 ? 's' : ''} booked
+                          {booking.tickets} ticket{booking.tickets > 1 ? 's' : ''}{' '}
+                          booked
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
@@ -206,51 +248,23 @@ export default function MyBookingsPage() {
                     <div className="sm:text-right">
                       <p className="text-xs text-slate-500">Total Paid</p>
                       <p className="text-xl font-bold text-slate-900">
-                        ${booking.total_price.toFixed(2)}
+                        {formatCurrency(booking.total_price)}
                       </p>
                     </div>
 
                     {canCancel && (
-                      isConfirming ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={isCancelling}
-                            onClick={() => handleConfirmCancel(booking)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-rose-700 disabled:opacity-60"
-                          >
-                            {isCancelling ? (
-                              <>
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                Cancelling...
-                              </>
-                            ) : (
-                              'Confirm Cancel'
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isCancelling}
-                            onClick={() => setConfirmingId(null)}
-                            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-                          >
-                            Keep
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSuccessMessage('')
-                            setError('')
-                            setConfirmingId(booking.id)
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-semibold text-rose-700 transition-colors hover:bg-rose-100"
-                        >
-                          <XCircle className="h-4 w-4" />
-                          Cancel Booking
-                        </button>
-                      )
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSuccessMessage('')
+                          setError('')
+                          setBookingToCancel(booking)
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-semibold text-rose-700 transition-colors hover:bg-rose-100"
+                      >
+                        <XCircle className="h-4 w-4" />
+                        Cancel Booking
+                      </button>
                     )}
                   </div>
                 </div>
@@ -258,6 +272,18 @@ export default function MyBookingsPage() {
             )
           })}
         </div>
+      )}
+
+      {bookingToCancel && (
+        <ConfirmModal
+          title="Cancel Booking"
+          message={`Are you sure you want to cancel your ${bookingToCancel.tickets} ticket${bookingToCancel.tickets > 1 ? 's' : ''} for "${cancelTargetEventName}"? Your seats will be released immediately.`}
+          confirmLabel="Confirm Cancel"
+          cancelLabel="Keep Booking"
+          isConfirming={isCancelling}
+          onConfirm={handleConfirmCancel}
+          onCancel={() => setBookingToCancel(null)}
+        />
       )}
     </section>
   )

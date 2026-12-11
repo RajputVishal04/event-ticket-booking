@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { AlertCircle, Calendar, Loader2, MapPin, Minus, Plus, Ticket, X } from 'lucide-react'
 import { apiClient } from '../api/client'
 import { formatEventDateTime } from '../utils/date'
+import { formatCurrency } from '../utils/format'
 
 export default function BookingModal({ event, onClose, onBooked }) {
   const [tickets, setTickets] = useState(1)
@@ -12,8 +13,8 @@ export default function BookingModal({ event, onClose, onBooked }) {
   const parsedTickets = Number.isInteger(Number(tickets)) ? Number(tickets) : 0
   const isValidCount = parsedTickets >= 1 && parsedTickets <= event.seats_available
   const totalPrice = isValidCount
-    ? (parsedTickets * event.ticket_price).toFixed(2)
-    : '0.00'
+    ? formatCurrency(parsedTickets * event.ticket_price)
+    : formatCurrency(0)
 
   const handleCountChange = (nextValue) => {
     setError('')
@@ -87,7 +88,7 @@ export default function BookingModal({ event, onClose, onBooked }) {
             <span>{formatEventDateTime(event.date_time)}</span>
           </div>
           <div className="flex items-center justify-between pt-1 text-xs font-medium text-slate-700">
-            <span>Ticket price: ${event.ticket_price.toFixed(2)}</span>
+            <span>Ticket price: {formatCurrency(event.ticket_price)}</span>
             <span>{event.seats_available} seats left</span>
           </div>
         </div>
@@ -151,7 +152,7 @@ export default function BookingModal({ event, onClose, onBooked }) {
 
           <div className="flex items-center justify-between rounded-xl border border-indigo-100 bg-indigo-50/70 px-4 py-3">
             <span className="text-sm font-medium text-slate-700">Total Price</span>
-            <span className="text-xl font-bold text-indigo-700">${totalPrice}</span>
+            <span className="text-xl font-bold text-indigo-700">{totalPrice}</span>
           </div>
 
           <div className="flex items-center justify-end gap-3">
